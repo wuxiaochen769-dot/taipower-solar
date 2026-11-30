@@ -365,3 +365,9 @@ html:not(.dev-auth) .dev-auth-only { display: none !important; }
   #monthTable td:nth-child(8)::before { content: "日照充足"; }
   #monthTable td:nth-child(9)::before { content: "收集完整度"; }
 }
+
+/* 2026-11-30：資料暫停更新提醒視窗 */
+.stale-pop { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(0,0,0,.45); }
+.stale-card { background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 14px; padding: 20px 22px; max-width: 460px; width: 100%; box-shadow: 0 8px 32px rgba(0,0,0,.25); }
+.stale-card h3 { margin: 0 0 8px; color: var(--warn); font-size: 21px; }
+.stale-card p { margin: 6px 0; }

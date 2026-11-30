@@ -143,11 +143,33 @@
     else if (d.time) {
       const t = new Date(`${d.date}T${d.time}:00+08:00`), lag = (Date.now() - t) / 60000;
       const hm = new Date(Date.now() + 8 * 3600e3).toISOString().slice(11, 16);
-      if (lag > (CFG.STALE_MINUTES || 40) && hm >= "06:40" && hm <= "18:30") msgs.push(`台電資料已 ${Math.round(lag)} 分鐘未更新，可能是台電端延遲。`);
-      if (hm < "06:00" || hm > "18:30") msgs.push("目前為觀測時段外（06:00–18:00），顯示最近一個時段的資料。");
+      const long = lag > 180 && ((hm >= "06:40" && hm <= "18:30") || lag > 900); // 2026-11-30：長時間未更新（觀測時段內超過 3 小時，或超過 15 小時）
+      if (long) msgs.push(`台電資料暫停更新，目前顯示最後一筆資料（${d.date} ${d.time}）。`);
+      else if (lag > (CFG.STALE_MINUTES || 40) && hm >= "06:40" && hm <= "18:30") msgs.push(`台電資料已 ${Math.round(lag)} 分鐘未更新，可能是台電端延遲。`);
+      if (!long && (hm < "06:00" || hm > "18:30")) msgs.push("目前為觀測時段外（06:00–18:00），顯示最近一個時段的資料。");
+      if (long) showStalePopup(d);
     }
     $("banner").hidden = !msgs.length;
     $("banner").textContent = msgs.join(" ");
+  }
+
+  // 2026-11-30 新增：資料長時間未更新時彈出提醒（同一個瀏覽器分頁、同一筆資料只出現一次）
+  let stalePopShown = false;
+  function showStalePopup(d) {
+    if (stalePopShown) return;
+    stalePopShown = true;
+    const key = `${d.date} ${d.time}`;
+    try { if (sessionStorage.getItem("solarStalePop") === key) return; sessionStorage.setItem("solarStalePop", key); } catch (e) {}
+    const box = document.createElement("div");
+    box.className = "stale-pop";
+    box.innerHTML = `<div class="stale-card" role="dialog" aria-modal="true" aria-labelledby="stalePopT"><h3 id="stalePopT">資料暫停更新</h3><p>目前暫時無法取得台電最新資料，網站顯示的是最後一筆資料（資料時間 ${key}）。</p><p>恢復後網站會自動更新。</p><button type="button" class="go">我知道了</button></div>`;
+    const onKey = (e) => { if (e.key === "Escape") close(); };
+    const close = () => { box.remove(); document.removeEventListener("keydown", onKey); };
+    box.addEventListener("click", (e) => { if (e.target === box) close(); });
+    box.querySelector("button").addEventListener("click", close);
+    document.addEventListener("keydown", onKey);
+    document.body.appendChild(box);
+    box.querySelector("button").focus();
   }
 
   function renderKpis(d, ownMW, bigMW, smallMW) {
