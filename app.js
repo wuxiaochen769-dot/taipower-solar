@@ -456,9 +456,12 @@
     if (!days.length) { $("statsKpis").innerHTML = '<p class="small muted">尚無統計資料</p>'; return; }
     const lastDay = days[days.length - 1].d, s = summarize(days);
     $("statsRange").textContent = `統計期間 ${start.replace(/-/g, "/")}～${lastDay.replace(/-/g, "/")}（不含今日），資料更新於 ${j.generatedAt || "–"}`;
+    // 2026-12-07：統計起始日到昨天之間，雲端沒有紀錄的天數（照實列出）
+    const have = new Set(days.map((d) => d.d)), yday = ymd(new Date(Date.now() - DAY)); let miss = 0;
+    for (let t = toDate(start).getTime(); t <= toDate(yday).getTime(); t += DAY) if (!have.has(ymd(new Date(t)))) miss++;
     const k = (lbl, val, unit, note) => `<div class="kpi"><div class="lbl">${lbl}</div><div class="val">${val}<small>${unit}</small></div>${note ? `<div class="kpi-note">${note}</div>` : ""}</div>`;
     $("statsKpis").innerHTML =
-      k("收集天數", s.days, "天", `${md(start)}～${md(lastDay)}`) +
+      k("收集天數", s.days, "天", `${md(start)}～${md(lastDay)}` + (miss ? `；另有 ${miss} 天雲端未收集` : "")) +
       k("收集完整度", pctTxt(s.comp).replace("%", ""), "%", `${s.n.toLocaleString()} / ${s.exp.toLocaleString()} 筆`) +
       k("資料一致性", pctTxt(s.consPct).replace("%", ""), "%", `${s.cons.toLocaleString()} / ${s.n.toLocaleString()} 筆`) +
       k("筆數完整的天數", s.full, "天", `共 ${s.days} 天，每天 ${SLOTS} 筆`);
@@ -491,6 +494,8 @@
   const exOf = (d) => (d.peak != null && LOW_TH && d.peak <= LOW_TH && d.n >= SLOTS * 0.9 ? eventOf(d.d) || { title: "發電功率明顯偏低" } : null);
   // 天氣觀測（2026-11-16）：wx_obs.json＝氣象署 CODiS 5 站平均的每日天氣概況；有需要時（數據異常）才手動更新
   // 已查明原因的收集中斷（2026-11-16）：只寫已確認的事實
+  // 2026-12-07：雲端未收集期間，電腦端實際有的紀錄（data\太陽能csv，06:00～18:00 含小計時段）；僅供說明，不納入統計與曲線
+  const PC_REC = { "2026-11-30": "57 筆（08:10～17:40）", "2026-12-01": "56 筆（08:20～17:50）", "2026-12-02": "58 筆（08:00～17:40）", "2026-12-03": "58 筆（08:00～17:40）", "2026-12-04": "11 筆（13:50～17:50）" };
   const GAP_NOTE = { "2026-11-12": "雲端收集暫停（Google 要求帳號驗證），06:00～10:20 未收到資料，數值偏低" };
   let WXOBS = null;
   const loadWxObs = async () => { try { WXOBS = await (await fetch("wx_obs.json?_=" + Date.now())).json(); } catch (e) { WXOBS = null; } };
@@ -509,16 +514,26 @@
     // 標示期間：已命名事件（颱風）＋有氣象署觀測佐證的天氣異常（2026-11-16c）
     const evs = EVENTS.filter((e) => e.to >= days[0].d && e.from <= days[days.length - 1].d); // 2026-11-25：偏低日改以下方「明顯偏低區間」呈現，不另畫底色
     const evOf = (d) => evs.find((e) => d >= e.from && d <= e.to);
-    $("trendLegend").innerHTML = `<span><i style="background:var(--accent)"></i>每日尖峰發電功率</span><span><i style="background:var(--s-site)"></i>每日 12:00 發電功率</span>` +
+    // 2026-12-07：雲端未收集的日期（統計中沒有該日）→ 曲線斷開並加底色標示，不以其他來源補值
+    const have = new Set(days.map((d) => d.d)), gaps = [];
+    const yday = ymd(new Date(Date.now() - DAY)), lastD = days[days.length - 1].d, endD = yday > lastD ? yday : lastD; // 到昨天為止仍無資料者，也標示為未收集
+    for (let t = toDate(days[0].d).getTime() + DAY; t <= toDate(endD).getTime(); t += DAY) {
+      const k = ymd(new Date(t)); if (have.has(k)) continue;
+      const g = gaps[gaps.length - 1];
+      if (g && ymd(new Date(toDate(g.to).getTime() + DAY)) === k) g.to = k; else gaps.push({ from: k, to: k });
+    }
+    const series = days.concat(gaps.flatMap((g) => { const out = []; for (let t = toDate(g.from).getTime(); t <= toDate(g.to).getTime(); t += DAY) out.push({ d: ymd(new Date(t)), peak: null, noon: null }); return out; }))
+      .sort((p, q) => (p.d < q.d ? -1 : 1));
+    $("trendLegend").innerHTML = (gaps.length ? `<span><i style="background:none;border:1.5px dashed var(--muted)"></i>雲端未收集</span>` : "") + `<span><i style="background:var(--accent)"></i>每日尖峰發電功率</span><span><i style="background:var(--s-site)"></i>每日 12:00 發電功率</span>` +
       `<span><i style="background:var(--warn);border-radius:50%"></i>發電功率明顯偏低</span>` +
       `<span><i style="background:none;border-top:2px dashed var(--muted);height:0;margin-top:6px"></i>平均線</span><span><i style="background:none;border-top:2px dashed var(--warn);height:0;margin-top:6px"></i>參考基準線（平均 × 70%）</span><span style="color:var(--muted)">點擊圖上任一天，可查看可能原因與相關因素</span>`;
     const W = el.node().clientWidth || 900, H = Math.max(240, Math.round(W * 0.32)), m = { t: 24, r: 22, b: 30, l: W >= 640 ? 150 : 62 }; // 2026-11-25：左側留白放平均、參考基準標籤
     const svg = el.append("svg").attr("viewBox", `0 0 ${W} ${H}`);
-    const x = d3.scaleTime().domain([toDate(days[0].d), toDate(days[days.length - 1].d)]).range([m.l, W - m.r]);
+    const x = d3.scaleTime().domain([toDate(days[0].d), toDate(endD)]).range([m.l, W - m.r]);
     const y = d3.scaleLinear().domain([0, (d3.max(days, (d) => d.peak) || 1) * 1.08]).nice().range([H - m.b, m.t]);
     svg.append("g").attr("class", "gridline").attr("transform", `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(5).tickSize(-(W - m.l - m.r)).tickFormat(""));
     svg.append("g").attr("class", "axis").attr("transform", `translate(0,${H - m.b})`)
-      .call(d3.axisBottom(x).tickValues(days.filter((d, i) => i % Math.max(1, Math.ceil(days.length / Math.floor(W / 70))) === 0).map((d) => toDate(d.d))).tickFormat((d) => md(ymd(d))));
+      .call(d3.axisBottom(x).tickValues(series.filter((d, i) => i % Math.max(1, Math.ceil(series.length / Math.floor(W / 70))) === 0).map((d) => toDate(d.d))).tickFormat((d) => md(ymd(d))));
     svg.append("g").attr("class", "axis").attr("transform", `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(5).tickFormat((v) => d3.format(",")(v)));
     svg.append("text").attr("x", 4).attr("y", 14).attr("fill", "var(--muted)").attr("font-size", 13.75).text("MW");
     // 異常說明期間：底色＋標籤
@@ -527,6 +542,21 @@
       svg.append("rect").attr("x", x0).attr("y", m.t).attr("width", Math.max(0, x1 - x0)).attr("height", H - m.t - m.b).style("fill", "var(--band)");
       svg.append("text").attr("x", (x0 + x1) / 2).attr("y", m.t + 14).attr("text-anchor", "middle").attr("font-size", 13.75).attr("font-weight", 700).attr("fill", "var(--ink2)").text(x1 - x0 >= 80 ? e.title : e.tag);
       if (x1 - x0 >= 80) svg.append("text").attr("x", (x0 + x1) / 2).attr("y", m.t + 30).attr("text-anchor", "middle").attr("font-size", 12.5).attr("fill", "var(--muted)").text(`${md(e.from)}～${md(e.to)}`);
+    });
+    gaps.forEach((g) => {
+      const x0 = Math.max(m.l, x(new Date(toDate(g.from).getTime() - DAY / 2))), x1 = Math.min(W - m.r, x(new Date(toDate(g.to).getTime() + DAY / 2)));
+      svg.append("rect").attr("x", x0).attr("y", m.t).attr("width", Math.max(0, x1 - x0)).attr("height", H - m.t - m.b).style("fill", "var(--band)").style("stroke", "var(--muted)").style("stroke-dasharray", "4 3").style("stroke-width", 1);
+      const lbl = svg.append("text").attr("x", (x0 + x1) / 2).attr("y", m.t + 14).attr("text-anchor", "middle").attr("font-size", 12.5).attr("font-weight", 700).attr("fill", "var(--ink2)");
+      const nd = Math.round((toDate(g.to) - toDate(g.from)) / DAY) + 1, pc = Object.keys(PC_REC).filter((k) => k >= g.from && k <= g.to);
+      if (x1 - x0 >= 70) {
+        lbl.text(`雲端未收集 ${nd} 天`);
+        svg.append("text").attr("x", (x0 + x1) / 2).attr("y", m.t + 30).attr("text-anchor", "middle").attr("font-size", 12).attr("fill", "var(--muted)").text(g.from === g.to ? md(g.from) : `${md(g.from)}～${md(g.to)}`);
+        if (pc.length) {
+          svg.append("text").attr("x", (x0 + x1) / 2).attr("y", m.t + 50).attr("text-anchor", "middle").attr("font-size", 12).attr("fill", "var(--muted)").text(`電腦端有紀錄 ${pc.length} 天`);
+          svg.append("text").attr("x", (x0 + x1) / 2).attr("y", m.t + 66).attr("text-anchor", "middle").attr("font-size", 12).attr("fill", "var(--muted)").text(`（${md(pc[0])}～${md(pc[pc.length - 1])}）`);
+        }
+      }
+      else lbl.text("缺");
     });
     // 2026-11-25：明顯偏低區間（門檻以下淡紅底）＋平均基準線＋偏低門檻線
     svg.append("rect").attr("x", m.l).attr("width", W - m.l - m.r).attr("y", y(th)).attr("height", Math.max(0, y(0) - y(th))).style("fill", "var(--warn)").style("opacity", 0.07);
@@ -539,8 +569,8 @@
     hline(base, "var(--muted)", `${fmt(base, 0)} MW`, "平均");
     hline(th, "var(--warn)", `${fmt(th, 1)} MW`, "參考基準");
     const line = (key) => d3.line().defined((d) => d[key] != null).x((d) => x(toDate(d.d))).y((d) => y(d[key]));
-    svg.append("path").datum(days).attr("d", line("noon")).style("fill", "none").style("stroke", "var(--s-site)").style("stroke-width", 2);
-    svg.append("path").datum(days).attr("d", line("peak")).style("fill", "none").style("stroke", "var(--accent)").style("stroke-width", 2.5);
+    svg.append("path").datum(series).attr("d", line("noon")).style("fill", "none").style("stroke", "var(--s-site)").style("stroke-width", 2);
+    svg.append("path").datum(series).attr("d", line("peak")).style("fill", "none").style("stroke", "var(--accent)").style("stroke-width", 2.5);
     svg.append("g").selectAll("circle").data(days).join("circle").attr("cx", (d) => x(toDate(d.d))).attr("cy", (d) => y(d.peak)).attr("r", (d) => (isLow(d) ? 5 : 3.5)).style("fill", (d) => (isLow(d) ? "var(--warn)" : "var(--accent)"));
     // 2026-11-25：可能原因改為點擊查看，圖上不另標註
     // 基準線、門檻線的數值標籤（畫在曲線上方，加白底避免被線條遮住）
@@ -554,7 +584,9 @@
     const cross = svg.append("line").attr("y1", m.t).attr("y2", H - m.b).style("stroke", "var(--muted)").style("opacity", 0);
     const bis = d3.bisector((d) => toDate(d.d)).center;
     let pinned = null;
-    const dayAt = (evt) => { const [mx] = d3.pointer(evt); return days[bis(days, x.invert(mx))]; };
+    const dayAt = (evt) => { const [mx] = d3.pointer(evt); return series[bis(series, x.invert(mx))]; };
+    const gapTip = (d) => `<b>${d.d}</b><div class="tip-note"><b>雲端未收集</b>Google 端無法連線台電開放資料，當天雲端沒有紀錄。<br>` +
+      (PC_REC[d.d] ? `電腦端有紀錄：${PC_REC[d.d]}，來源不同，未納入本圖與統計。` : "電腦端亦無紀錄。") + `</div>`;
     // 2026-11-25：點擊（或滑過）顯示當天數值；明顯偏低、已知事件、資料異常的日子另列「可能原因與相關因素」
     const factors = (dd) => { const w = wxOf(dd); if (!w) return "無同期氣象資料"; const N = WXOBS.meta.normal;
       return `日照率 ${w.rate}%、雲量 ${fmt(w.cloud, 1)}／10` + (w.rad != null && N.rad ? `、日射量為日照充足時的 ${Math.round(w.rad / N.rad * 100)}%` : "") + (w.rain >= 1 ? `、降雨 ${fmt(w.rain, 1)} mm` : ""); };
@@ -567,8 +599,8 @@
     const tipHtml = (d) => `<b>${d.d}</b>${row("尖峰發電功率", fmt(d.peak) + " MW")}${row("分類", catOf(d, base, th))}${row("尖峰時間", d.peakT || "–")}${row("12:00 發電功率", fmt(d.noon) + " MW")}${row("收集筆數", d.n + " / " + SLOTS)}${row("一致筆數", d.cons + " / " + d.n)}` +
           (wxOf(d.d) ? row("天氣（氣象署觀測）", wxTxt(wxOf(d.d))) : "") + causeBox(d);
     svg.append("rect").attr("x", m.l).attr("y", m.t).attr("width", W - m.l - m.r).attr("height", H - m.t - m.b).style("fill", "transparent")
-      .on("mousemove", (evt) => { if (pinned) return; const d = dayAt(evt); cross.attr("x1", x(toDate(d.d))).attr("x2", x(toDate(d.d))).style("opacity", 1); showTip(evt, tipHtml(d)); })
-      .on("click", (evt) => { const d = dayAt(evt); pinned = pinned === d.d ? null : d.d; if (!pinned) { cross.style("opacity", 0); hideTip(); return; } cross.attr("x1", x(toDate(d.d))).attr("x2", x(toDate(d.d))).style("opacity", 1); showTip(evt, tipHtml(d) + `<div class="tip-pin" style="color:var(--muted);font-size:12.5px;margin-top:4px">已固定，再點一次關閉</div>`); })
+      .on("mousemove", (evt) => { if (pinned) return; const d = dayAt(evt); cross.attr("x1", x(toDate(d.d))).attr("x2", x(toDate(d.d))).style("opacity", 1); showTip(evt, (d.n == null ? gapTip(d) : tipHtml(d))); })
+      .on("click", (evt) => { const d = dayAt(evt); pinned = pinned === d.d ? null : d.d; if (!pinned) { cross.style("opacity", 0); hideTip(); return; } cross.attr("x1", x(toDate(d.d))).attr("x2", x(toDate(d.d))).style("opacity", 1); showTip(evt, (d.n == null ? gapTip(d) : tipHtml(d)) + `<div class="tip-pin" style="color:var(--muted);font-size:12.5px;margin-top:4px">已固定，再點一次關閉</div>`); })
       .on("mouseleave", () => { if (pinned) return; cross.style("opacity", 0); hideTip(); });
     // 事件標註：在期間內最低點旁標出數值，與平常（中位數）對照；右側空間不足時改放左側；窄螢幕省略
     if (W >= 640) evs.forEach((e, i) => { // 只標註已知事件（颱風）
